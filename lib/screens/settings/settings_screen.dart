@@ -18,10 +18,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _notificationsEnabled = true;
   bool _privateAccount = false;
   bool _showOnLeaderboard = true;
+  bool _isLoggingOut = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final user = AppState.currentUser;
+    if (user != null) {
+      _privateAccount = user.isPrivate;
+    }
+  }
 
   void _confirmLogout() {
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (_) => AlertDialog(
         backgroundColor: BK.card,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -35,11 +46,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Text('Cancel', style: TextStyle(color: BK.sub)),
           ),
           TextButton(
-            onPressed: () {
+            onPressed: () async {
+              // Close dialog
               Navigator.pop(context);
-              Navigator.pop(context);
-              AppState.logout();
-              widget.onLogout();
+
+              // Show loading
+              showDialog(
+                context: context,
+                barrierDismissible: false,
+                builder: (context) => const Center(
+                  child: Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(),
+                          SizedBox(height: 16),
+                          Text('Logging out...'),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+
+              try {
+                // Close settings screen
+                if (mounted) {
+                  Navigator.pop(context); // Close loading dialog
+                  Navigator.pop(context); // Close settings screen
+                }
+
+                // Call logout callback
+                widget.onLogout();
+              } catch (e) {
+                print('Logout error: $e');
+                if (mounted) {
+                  Navigator.pop(context); // Close loading dialog
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      backgroundColor: BK.card,
+                      content: Text(
+                        'Error logging out: $e',
+                        style: TextStyle(color: BK.error),
+                      ),
+                    ),
+                  );
+                }
+              }
             },
             child: const Text('Log Out', style: TextStyle(color: BK.error)),
           ),
@@ -168,15 +223,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   await Future.delayed(const Duration(milliseconds: 500));
                   if (!ctx.mounted) return;
                   Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    backgroundColor: BK.card,
-                    content: Row(children: [
-                      const Icon(Icons.check_circle, color: BK.success),
-                      const SizedBox(width: 10),
-                      Text('Password updated successfully!',
-                          style: TextStyle(color: BK.text)),
-                    ]),
-                  ));
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      backgroundColor: BK.card,
+                      content: Row(children: [
+                        const Icon(Icons.check_circle, color: BK.success),
+                        const SizedBox(width: 10),
+                        Text('Password updated successfully!',
+                            style: TextStyle(color: BK.text)),
+                      ]),
+                    ));
+                  }
                 },
               ),
             ],
@@ -231,7 +288,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showSwitchAccount() {
-    final others = AppState.otherUsers;
     showModalBottomSheet(
       context: context,
       backgroundColor: BK.surface,
@@ -241,6 +297,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) {
           final accounts = AppState.otherUsers;
+          final currentUser = AppState.currentUser;
+
           return Padding(
             padding: EdgeInsets.fromLTRB(
                 24, 20, 24, MediaQuery.of(ctx).viewInsets.bottom + 32),
@@ -265,58 +323,59 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style: TextStyle(color: BK.sub, fontSize: 13)),
                 const SizedBox(height: 16),
 
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: BK.accent.withOpacity(0.08),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: BK.accent.withOpacity(0.3)),
+                if (currentUser != null)
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: BK.accent.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: BK.accent.withOpacity(0.3)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 44, height: 44,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                                colors: [BK.accent, BK.pink],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight),
+                          ),
+                          child: const Icon(Icons.person,
+                              color: Colors.white, size: 18),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(currentUser.username,
+                                  style: TextStyle(
+                                      color: BK.text,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14)),
+                              Text(currentUser.handle,
+                                  style: TextStyle(color: BK.sub, fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: BK.accent.withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text('Active',
+                              style: TextStyle(
+                                  color: BK.accent,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
                   ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 44, height: 44,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
-                              colors: [BK.accent, BK.pink],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight),
-                        ),
-                        child: const Icon(Icons.person,
-                            color: Colors.white, size: 18),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(AppState.currentUser!.username,
-                                style: TextStyle(
-                                    color: BK.text,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14)),
-                            Text(AppState.currentUser!.handle,
-                                style: TextStyle(color: BK.sub, fontSize: 12)),
-                          ],
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: BK.accent.withOpacity(0.15),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text('Active',
-                            style: TextStyle(
-                                color: BK.accent,
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold)),
-                      ),
-                    ],
-                  ),
-                ),
 
                 const SizedBox(height: 12),
 
@@ -474,7 +533,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final user = AppState.currentUser!;
+    final user = AppState.currentUser;
+
+    if (user == null) {
+      return Scaffold(  // Removed const
+        backgroundColor: BK.bg,
+        body: const Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: BK.bg,
       appBar: AppBar(
@@ -551,11 +620,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 context,
                 MaterialPageRoute(
                   builder: (_) => EditProfileScreen(
-                    onSaved: () => setState(() {}),
+                    onSaved: () {
+                      if (mounted) setState(() {});
+                    },
                   ),
                 ),
               );
-              if (updated == true) {
+              if (updated == true && mounted) {
                 setState(() {});
                 widget.onChanged();
               }
@@ -596,10 +667,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: Icons.lock_outline,
             iconColor: BK.val,
             title: 'Private Account',
-            subtitle: 'Only approved followers see your posts',
+            subtitle: _privateAccount
+                ? 'Only approved followers can see your posts'
+                : 'Everyone can see your posts',
             trailing: Switch(
               value: _privateAccount,
-              onChanged: (v) => setState(() => _privateAccount = v),
+              onChanged: (v) async {
+                setState(() {
+                  _privateAccount = v;
+                });
+
+                final currentUser = AppState.currentUser;
+                if (currentUser != null) {
+                  currentUser.isPrivate = v;
+                  await AppState.updateUser(currentUser);
+
+                  if (mounted) {
+                    String message;
+                    if (v) {
+                      if (currentUser.pendingRequests.isNotEmpty) {
+                        message = 'Account is now private. You have ${currentUser.pendingRequests.length} pending follow request(s) to review.';
+                      } else {
+                        message = 'Account is now private. Only approved followers can see your content.';
+                      }
+                    } else {
+                      if (currentUser.pendingRequests.isNotEmpty) {
+                        message = 'Account is now public. You still have ${currentUser.pendingRequests.length} pending follow request(s) waiting for your approval.';
+                      } else {
+                        message = 'Account is now public. Everyone can see your content.';
+                      }
+                    }
+
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        backgroundColor: BK.card,
+                        content: Text(
+                          message,
+                          style: TextStyle(color: BK.text),
+                        ),
+                        duration: const Duration(seconds: 3),
+                      ),
+                    );
+
+                    setState(() {});
+                  }
+                }
+              },
               activeColor: BK.accent,
             ),
           ),

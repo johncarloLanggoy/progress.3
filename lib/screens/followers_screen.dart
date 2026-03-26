@@ -3,7 +3,7 @@ import '../services/app_state.dart';
 import '../models/user_model.dart';
 import '../utils/colors.dart';
 import '../widgets/shared_widgets.dart';
-import 'user_profile_screen.dart';
+import 'user_profile_screen.dart';  // This is correct - same directory
 
 class FollowersScreen extends StatefulWidget {
   final String type;

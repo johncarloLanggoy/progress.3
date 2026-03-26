@@ -1,4 +1,4 @@
-package com.example.my_social_media_app
+package com.example.blynk
 
 import io.flutter.embedding.android.FlutterActivity
 

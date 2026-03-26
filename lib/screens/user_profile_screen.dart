@@ -20,14 +20,17 @@ class UserProfileScreen extends StatefulWidget {
 class _UserProfileScreenState extends State<UserProfileScreen> {
   late UserModel _user;
   bool _isFollowing = false;
+  bool _hasSentRequest = false; // Changed from _hasPendingRequest
+  bool _hasPendingRequestFromUser = false; // New: requests from this user to current user
   final ChatService _chatService = ChatService();
 
   @override
   void initState() {
     super.initState();
     _user = widget.user;
-    _isFollowing = AppState.isFollowing(_user.uid);
+    _updateFollowStatus();
     AppState.addListener(_onUserChanged);
+    _debugPrintStatus();
   }
 
   @override
@@ -36,13 +39,37 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     super.dispose();
   }
 
+  void _debugPrintStatus() {
+    final currentUserId = AppState.currentUser?.uid ?? '';
+    print('===== USER PROFILE DEBUG =====');
+    print('Profile User: ${_user.username} (${_user.uid})');
+    print('Current User: ${AppState.currentUser?.username}');
+    print('Is Private: ${_user.isPrivate}');
+    print('Is Following: $_isFollowing');
+    print('Has Sent Request to this user: $_hasSentRequest');
+    print('Has Pending Request from this user: $_hasPendingRequestFromUser');
+    print('User\'s Pending Requests: ${_user.pendingRequests}');
+    print('User\'s Sent Requests: ${_user.sentRequests}');
+    print('Current User\'s Sent Requests: ${AppState.currentUser?.sentRequests}');
+    print('Current User\'s Pending Requests: ${AppState.currentUser?.pendingRequests}');
+    print('==============================');
+  }
+
+  void _updateFollowStatus() {
+    final currentUserId = AppState.currentUser?.uid ?? '';
+    _isFollowing = AppState.isFollowing(_user.uid);
+    _hasSentRequest = _user.hasSentRequest(currentUserId); // Requests current user sent TO this user
+    _hasPendingRequestFromUser = _user.hasPendingRequest(currentUserId); // Requests this user sent TO current user
+  }
+
   void _onUserChanged() {
     setState(() {
       final updatedUser = AppState.getUserById(widget.user.uid);
       if (updatedUser != null) {
         _user = updatedUser;
       }
-      _isFollowing = AppState.isFollowing(_user.uid);
+      _updateFollowStatus();
+      _debugPrintStatus();
     });
   }
 
@@ -50,34 +77,61 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     return AppState.posts.where((p) => p.userId == _user.uid).toList();
   }
 
-  void _toggleFollow() {
+  void _toggleFollow() async {
     if (_isFollowing) {
-      AppState.unfollowUser(_user.uid);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: BK.card,
-          content: Text(
-            'Unfollowed ${_user.username}',
-            style: TextStyle(color: BK.text),
+      // Unfollow
+      print('Unfollowing user: ${_user.username}');
+      await AppState.unfollowUser(_user.uid);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: BK.card,
+            content: Text(
+              'Unfollowed ${_user.username}',
+              style: TextStyle(color: BK.text),
+            ),
+            duration: const Duration(seconds: 2),
           ),
-          duration: const Duration(seconds: 2),
-        ),
-      );
+        );
+      }
+    } else if (_hasSentRequest) {
+      // Cancel pending request
+      print('Canceling follow request to: ${_user.username}');
+      await AppState.unfollowUser(_user.uid);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: BK.card,
+            content: Text(
+              'Follow request canceled',
+              style: TextStyle(color: BK.text),
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
     } else {
-      AppState.followUser(_user.uid);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: BK.card,
-          content: Text(
-            'Now following ${_user.username}',
-            style: TextStyle(color: BK.text),
+      // Follow or request to follow
+      print('Sending follow/request to: ${_user.username}');
+      await AppState.followUser(_user.uid);
+      if (mounted) {
+        final message = _user.isPrivate
+            ? 'Follow request sent to ${_user.username}'
+            : 'Now following ${_user.username}';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: BK.card,
+            content: Text(
+              message,
+              style: TextStyle(color: BK.text),
+            ),
+            duration: const Duration(seconds: 2),
           ),
-          duration: const Duration(seconds: 2),
-        ),
-      );
+        );
+      }
     }
     setState(() {
-      _isFollowing = !_isFollowing;
+      _updateFollowStatus();
     });
   }
 
@@ -95,6 +149,23 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   Widget build(BuildContext context) {
     final userPosts = _userPosts;
     final isOwnProfile = AppState.currentUser?.uid == _user.uid;
+
+    // Determine button text and style
+    String buttonText;
+    bool buttonEnabled = true;
+
+    if (isOwnProfile) {
+      buttonText = 'Edit Profile';
+    } else if (_isFollowing) {
+      buttonText = 'Following';
+    } else if (_hasSentRequest) {
+      buttonText = 'Request Sent ✓';
+      buttonEnabled = true; // Allow cancel by tapping again
+    } else if (_user.isPrivate && !_hasSentRequest && !_isFollowing) {
+      buttonText = 'Request to Follow';
+    } else {
+      buttonText = 'Follow';
+    }
 
     return Scaffold(
       backgroundColor: BK.bg,
@@ -115,6 +186,20 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
               onPressed: () => Navigator.pop(context),
             ),
             actions: [
+              // Debug button
+              IconButton(
+                icon: Icon(Icons.bug_report, color: BK.sub, size: 20),
+                onPressed: () {
+                  _debugPrintStatus();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      backgroundColor: BK.card,
+                      content: Text('Debug info printed to console', style: TextStyle(color: BK.text)),
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
+                },
+              ),
               if (!isOwnProfile)
                 Row(
                   children: [
@@ -139,7 +224,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                     ),
                     const SizedBox(width: 8),
                     GestureDetector(
-                      onTap: _toggleFollow,
+                      onTap: buttonEnabled ? _toggleFollow : null,
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
                         padding: const EdgeInsets.symmetric(
@@ -147,31 +232,43 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                           vertical: 8,
                         ),
                         decoration: BoxDecoration(
-                          gradient: _isFollowing
+                          gradient: (_isFollowing || _hasSentRequest)
                               ? null
                               : LinearGradient(
                             colors: [BK.accent, BK.pink],
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                           ),
-                          color: _isFollowing ? BK.card : null,
+                          color: (_isFollowing || _hasSentRequest)
+                              ? BK.card
+                              : null,
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
-                            color: _isFollowing ? BK.accent : Colors.transparent,
+                            color: (_isFollowing || _hasSentRequest)
+                                ? BK.accent
+                                : Colors.transparent,
                           ),
                         ),
                         child: Row(
                           children: [
                             Icon(
-                              _isFollowing ? Icons.check : Icons.person_add,
-                              color: _isFollowing ? BK.accent : Colors.white,
+                              _isFollowing
+                                  ? Icons.check
+                                  : (_hasSentRequest
+                                  ? Icons.hourglass_empty
+                                  : Icons.person_add),
+                              color: (_isFollowing || _hasSentRequest)
+                                  ? BK.accent
+                                  : Colors.white,
                               size: 14,
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              _isFollowing ? 'Following' : 'Follow',
+                              buttonText,
                               style: TextStyle(
-                                color: _isFollowing ? BK.accent : Colors.white,
+                                color: (_isFollowing || _hasSentRequest)
+                                    ? BK.accent
+                                    : Colors.white,
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
                               ),

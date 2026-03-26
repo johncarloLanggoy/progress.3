@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import '../../services/app_state.dart';
-import '../../models/post_model.dart';
-import '../../utils/colors.dart';
-import '../../widgets/post_card.dart';
-import '../../widgets/theme_switcher.dart';
-import '../../widgets/shared_widgets.dart';
+import '../services/app_state.dart';
+import '../models/user_model.dart';
+import '../models/post_model.dart';
+import '../utils/colors.dart';
+import '../widgets/post_card.dart';
+import '../widgets/theme_switcher.dart';
+import '../widgets/shared_widgets.dart';
 import 'settings/settings_screen.dart';
 import 'settings/edit_profile_screen.dart';
+import 'notifications/notifications_screen.dart';
 import 'followers_screen.dart';
+import 'profile/follower_requests_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   final VoidCallback onLogout;
@@ -37,19 +40,22 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   void _onUserChanged() {
-    setState(() {});
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   List<PostModel> get _myPosts {
-    final uid = AppState.currentUser!.uid;
-    return AppState.posts.where((p) => p.userId == uid).toList();
+    final currentUser = AppState.currentUser;
+    if (currentUser == null) return [];
+    return AppState.posts.where((p) => p.userId == currentUser.uid).toList();
   }
 
   void _showFollowers() {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => FollowersScreen(type: 'followers'),
+        builder: (_) => const FollowersScreen(type: 'followers'),
       ),
     );
   }
@@ -58,14 +64,25 @@ class _ProfileScreenState extends State<ProfileScreen>
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => FollowersScreen(type: 'following'),
+        builder: (_) => const FollowersScreen(type: 'following'),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = AppState.currentUser!;
+    final user = AppState.currentUser;
+
+    // Check if user is logged in
+    if (user == null) {
+      return Scaffold(  // Removed const
+        backgroundColor: BK.bg,
+        body: const Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
     final myPosts = _myPosts;
 
     return Scaffold(
@@ -73,22 +90,136 @@ class _ProfileScreenState extends State<ProfileScreen>
       body: NestedScrollView(
         headerSliverBuilder: (_, __) => [
           SliverAppBar(
-            backgroundColor: BK.bg, pinned: true,
+            backgroundColor: BK.bg,
+            pinned: true,
             title: Text('My Profile',
                 style: TextStyle(color: BK.text, fontWeight: FontWeight.bold)),
             actions: [
+              // Notifications Button with Badge
+              StreamBuilder<int>(
+                stream: AppState.getUnreadNotificationCount(),
+                initialData: 0,
+                builder: (context, snapshot) {
+                  final unreadCount = snapshot.data ?? 0;
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      IconButton(
+                        icon: Icon(Icons.notifications_none, color: BK.sub, size: 22),
+                        onPressed: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const NotificationsScreen(),
+                            ),
+                          );
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                      if (unreadCount > 0)
+                        Positioned(
+                          right: 4,
+                          top: 4,
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: const BoxDecoration(
+                              color: Colors.red,
+                              shape: BoxShape.circle,
+                            ),
+                            constraints: const BoxConstraints(
+                              minWidth: 16,
+                              minHeight: 16,
+                            ),
+                            child: Text(
+                              unreadCount > 99 ? '99+' : '$unreadCount',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              // Follow Requests Button (only for private accounts)
+              if (user.isPrivate)
+                StreamBuilder<UserModel?>(
+                  stream: AppState.getCurrentUserStream(),
+                  initialData: user,
+                  builder: (context, snapshot) {
+                    final currentUser = snapshot.data ?? user;
+                    final hasUnviewedRequests = currentUser.hasUnviewedRequests;
+                    final requestCount = currentUser.unviewedRequestsCount;
+
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        IconButton(
+                          icon: Icon(Icons.person_add, size: 20, color: BK.sub),
+                          onPressed: () async {
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const FollowerRequestsScreen(),
+                              ),
+                            );
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                        if (hasUnviewedRequests && requestCount > 0)
+                          Positioned(
+                            right: 4,
+                            top: 4,
+                            child: Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: const BoxDecoration(
+                                color: Colors.red,
+                                shape: BoxShape.circle,
+                              ),
+                              constraints: const BoxConstraints(
+                                minWidth: 16,
+                                minHeight: 16,
+                              ),
+                              child: Text(
+                                requestCount > 99 ? '99+' : '$requestCount',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              // Settings Button
               IconButton(
                 icon: Icon(Icons.settings, size: 18, color: BK.sub),
-                onPressed: () {
-                  Navigator.push(
+                onPressed: () async {
+                  final result = await Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => SettingsScreen(
-                        onLogout: widget.onLogout,
-                        onChanged: () => setState(() {}),
+                        onLogout: () {
+                          // This will be called when user logs out from settings
+                          widget.onLogout();
+                        },
+                        onChanged: () {
+                          if (mounted) setState(() {});
+                        },
                       ),
                     ),
                   );
+                  if (result == true && mounted) {
+                    setState(() {});
+                  }
                 },
               ),
             ],
@@ -146,10 +277,14 @@ class _ProfileScreenState extends State<ProfileScreen>
                         onTap: _showFollowers,
                         child: Column(
                           children: [
-                            Text('${user.followers}',
-                                style: TextStyle(
-                                    color: BK.text, fontSize: 20,
-                                    fontWeight: FontWeight.bold)),
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 300),
+                              child: Text('${user.followers}',
+                                  key: ValueKey(user.followers),
+                                  style: TextStyle(
+                                      color: BK.text, fontSize: 20,
+                                      fontWeight: FontWeight.bold)),
+                            ),
                             Text('Followers',
                                 style: TextStyle(color: BK.sub, fontSize: 12)),
                           ],
@@ -160,10 +295,14 @@ class _ProfileScreenState extends State<ProfileScreen>
                         onTap: _showFollowing,
                         child: Column(
                           children: [
-                            Text('${user.following}',
-                                style: TextStyle(
-                                    color: BK.text, fontSize: 20,
-                                    fontWeight: FontWeight.bold)),
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 300),
+                              child: Text('${user.following}',
+                                  key: ValueKey(user.following),
+                                  style: TextStyle(
+                                      color: BK.text, fontSize: 20,
+                                      fontWeight: FontWeight.bold)),
+                            ),
                             Text('Following',
                                 style: TextStyle(color: BK.sub, fontSize: 12)),
                           ],
@@ -180,11 +319,13 @@ class _ProfileScreenState extends State<ProfileScreen>
                           context,
                           MaterialPageRoute(
                             builder: (_) => EditProfileScreen(
-                              onSaved: () => setState(() {}),
+                              onSaved: () {
+                                if (mounted) setState(() {});
+                              },
                             ),
                           ),
                         );
-                        if (updated == true) setState(() {});
+                        if (updated == true && mounted) setState(() {});
                       },
                       icon: const Icon(Icons.edit, size: 18),
                       label: const Text('Edit Profile', style: TextStyle(fontSize: 14)),
@@ -235,11 +376,11 @@ class _ProfileScreenState extends State<ProfileScreen>
                 post: myPosts[i],
                 onLike: () {
                   AppState.toggleLike(myPosts[i].id);
-                  setState(() {});
+                  if (mounted) setState(() {});
                 },
                 onBookmark: () {
                   AppState.toggleBookmark(myPosts[i].id);
-                  setState(() {});
+                  if (mounted) setState(() {});
                 },
                 onComment: () {},
               ),

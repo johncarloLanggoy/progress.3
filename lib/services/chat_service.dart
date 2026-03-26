@@ -1,150 +1,148 @@
+// services/chat_service.dart
+import 'dart:async';
 import '../models/chat_model.dart';
 import '../models/user_model.dart';
 import 'app_state.dart';
+import 'firebase_service.dart';
 
 class ChatService {
   static final ChatService _instance = ChatService._internal();
   factory ChatService() => _instance;
   ChatService._internal();
 
-  // Store conversations for each user account (userId -> conversations)
-  final Map<String, Map<String, ChatConversation>> _userConversations = {};
+  // Cache for conversations to avoid repeated fetching
+  final Map<String, List<ChatConversation>> _conversationCache = {};
+  final Map<String, DateTime> _cacheTimestamps = {};
+  static const Duration _cacheDuration = Duration(minutes: 2);
 
-  // Get the current user's conversations map
-  Map<String, ChatConversation> _getCurrentUserConversations() {
+  Stream<List<ChatMessage>> getMessages(UserModel otherUser) {
     final currentUserId = AppState.currentUser?.uid;
-    if (currentUserId == null) return {};
-
-    _userConversations.putIfAbsent(currentUserId, () => {});
-    return _userConversations[currentUserId]!;
+    if (currentUserId == null) return Stream.empty();
+    return FirebaseService.getMessages(currentUserId, otherUser.uid);
   }
 
-  // Get or create a conversation with another user for the current user
-  ChatConversation getOrCreateConversation(UserModel otherUser) {
-    final conversations = _getCurrentUserConversations();
-    final currentUser = AppState.currentUser!;
-
-    if (conversations.containsKey(otherUser.uid)) {
-      return conversations[otherUser.uid]!;
-    }
-
-    final conversation = ChatConversation(
-      otherUserId: otherUser.uid,
-      otherUserName: otherUser.username,
-      otherUserHandle: otherUser.handle,
-      messages: [],
-    );
-    conversations[otherUser.uid] = conversation;
-    return conversation;
-  }
-
-  // Send a message from current user to another user
-  void sendMessage({
+  Future<void> sendMessage({
     required String receiverId,
     required String receiverName,
     required String receiverHandle,
     required String text,
-  }) {
-    final currentUser = AppState.currentUser!;
-    final message = ChatMessage(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
+  }) async {
+    final currentUser = AppState.currentUser;
+    if (currentUser == null) return;
+
+    await FirebaseService.sendMessage(
       senderId: currentUser.uid,
       senderName: currentUser.username,
+      receiverId: receiverId,
+      receiverName: receiverName,
+      receiverHandle: receiverHandle,
       text: text,
-      timestamp: DateTime.now(),
-      isRead: false,
     );
 
-    // Get or create conversation from current user's perspective
-    final conversation = getOrCreateConversation(UserModel(
-      uid: receiverId,
-      username: receiverName,
-      handle: receiverHandle,
-      email: '',
-    ));
-
-    conversation.messages.add(message);
-    conversation.lastMessage = message;
-
-    // Also add the message to the receiver's conversation (so they see it when they log in)
-    _addMessageToReceiver(receiverId, currentUser, message);
+    // Invalidate cache for current user after sending message
+    _conversationCache.remove(currentUser.uid);
+    _cacheTimestamps.remove(currentUser.uid);
   }
 
-  // Add message to receiver's conversation (so messages persist across accounts)
-  void _addMessageToReceiver(String receiverId, UserModel sender, ChatMessage message) {
-    // Create a message from the receiver's perspective (they received it)
-    final receiverMessage = ChatMessage(
-      id: message.id,
-      senderId: sender.uid,
-      senderName: sender.username,
-      text: message.text,
-      timestamp: message.timestamp,
-      isRead: false,
-    );
+  Stream<List<ChatConversation>> getConversationsStream() {
+    final currentUserId = AppState.currentUser?.uid;
+    if (currentUserId == null) return Stream.empty();
 
-    // Get or create receiver's conversation map
-    _userConversations.putIfAbsent(receiverId, () => {});
-    final receiverConversations = _userConversations[receiverId]!;
+    // Return optimized stream that only fetches metadata
+    return FirebaseService.getConversationsStreamOptimized(currentUserId);
+  }
 
-    // Get or create the conversation for the receiver
-    if (!receiverConversations.containsKey(sender.uid)) {
-      receiverConversations[sender.uid] = ChatConversation(
-        otherUserId: sender.uid,
-        otherUserName: sender.username,
-        otherUserHandle: sender.handle,
+  Future<List<ChatConversation>> getConversations() async {
+    final currentUserId = AppState.currentUser?.uid;
+    if (currentUserId == null) return [];
+
+    try {
+      // Check cache first
+      if (_conversationCache.containsKey(currentUserId) &&
+          _cacheTimestamps.containsKey(currentUserId)) {
+        final cacheAge = DateTime.now().difference(_cacheTimestamps[currentUserId]!);
+        if (cacheAge < _cacheDuration) {
+          final cached = _conversationCache[currentUserId];
+          if (cached != null) {
+            print('📦 Using cached conversations for user $currentUserId');
+            return cached;
+          }
+        }
+      }
+
+      // Fetch fresh data using optimized method
+      final conversations = await FirebaseService.getConversationsOptimized(currentUserId);
+
+      // Ensure we always have a non-null list
+      final safeConversations = conversations ?? [];
+
+      // Update cache
+      _conversationCache[currentUserId] = safeConversations;
+      _cacheTimestamps[currentUserId] = DateTime.now();
+
+      return safeConversations;
+    } catch (e) {
+      print('❌ Error getting conversations: $e');
+      return [];
+    }
+  }
+
+  Future<void> markAsRead(String otherUserId) async {
+    final currentUserId = AppState.currentUser?.uid;
+    if (currentUserId == null) return;
+    await FirebaseService.markAsRead(currentUserId, otherUserId);
+
+    // Invalidate cache for this user
+    _conversationCache.remove(currentUserId);
+    _cacheTimestamps.remove(currentUserId);
+  }
+
+  Future<ChatConversation> getOrCreateConversation(UserModel otherUser) async {
+    final conversations = await getConversations();
+    final existing = conversations.firstWhere(
+          (conv) => conv.otherUserId == otherUser.uid,
+      orElse: () => ChatConversation(
+        otherUserId: otherUser.uid,
+        otherUserName: otherUser.username,
+        otherUserHandle: otherUser.handle,
         messages: [],
-      );
-    }
-
-    final receiverConversation = receiverConversations[sender.uid]!;
-    receiverConversation.messages.add(receiverMessage);
-    receiverConversation.lastMessage = receiverMessage;
+        lastMessage: null,
+      ),
+    );
+    return existing;
   }
 
-  // Get all conversations for current user
-  List<ChatConversation> getConversations() {
-    final conversations = _getCurrentUserConversations();
-    final list = conversations.values.toList();
-    list.sort((a, b) {
-      final aTime = a.lastMessage?.timestamp ?? DateTime(2000);
-      final bTime = b.lastMessage?.timestamp ?? DateTime(2000);
-      return bTime.compareTo(aTime);
-    });
-    return list;
+  Future<void> createEmptyConversation(UserModel otherUser) async {
+    final currentUserId = AppState.currentUser?.uid;
+    if (currentUserId == null) return;
+    await FirebaseService.createEmptyConversation(currentUserId, otherUser);
+
+    // Invalidate cache
+    _conversationCache.remove(currentUserId);
+    _cacheTimestamps.remove(currentUserId);
   }
 
-  // Mark messages as read for the current user
-  void markAsRead(String otherUserId) {
-    final conversations = _getCurrentUserConversations();
-    final conversation = conversations[otherUserId];
-    if (conversation != null) {
-      for (var message in conversation.messages) {
-        if (message.senderId == otherUserId && !message.isRead) {
-          message.isRead = true;
-        }
-      }
-    }
+  // Add this method to delete a conversation
+  Future<void> deleteConversation(UserModel otherUser) async {
+    final currentUserId = AppState.currentUser?.uid;
+    if (currentUserId == null) return;
+
+    await FirebaseService.deleteConversation(currentUserId, otherUser.uid);
+
+    // Clear cache after deletion
+    _conversationCache.remove(currentUserId);
+    _cacheTimestamps.remove(currentUserId);
   }
 
-  // Get messages between current user and another user
-  List<ChatMessage> getMessages(String otherUserId) {
-    final conversations = _getCurrentUserConversations();
-    final conversation = conversations[otherUserId];
-    return conversation?.messages ?? [];
+  void clearCache() {
+    _conversationCache.clear();
+    _cacheTimestamps.clear();
+    print('🧹 Chat service cache cleared');
   }
 
-  // Debug method to see all conversations (for testing)
-  void printAllConversations() {
-    print('=== All Conversations ===');
-    for (var userId in _userConversations.keys) {
-      print('User: $userId');
-      for (var conv in _userConversations[userId]!.values) {
-        print('  With: ${conv.otherUserName} (${conv.otherUserId})');
-        print('  Messages: ${conv.messages.length}');
-        for (var msg in conv.messages) {
-          print('    ${msg.senderName}: ${msg.text}');
-        }
-      }
-    }
+  Future<void> debugChatData() async {
+    final currentUserId = AppState.currentUser?.uid;
+    if (currentUserId == null) return;
+    await FirebaseService.debugChatData(currentUserId);
   }
 }

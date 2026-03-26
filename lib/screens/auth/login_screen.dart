@@ -22,8 +22,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _submit() async {
     setState(() { _loading = true; _error = null; });
-    await Future.delayed(const Duration(milliseconds: 400));
-    final err = AppState.login(
+    final err = await AppState.login(
       email: _emailCtrl.text,
       password: _passCtrl.text,
     );

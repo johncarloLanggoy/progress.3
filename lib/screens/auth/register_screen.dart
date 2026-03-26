@@ -38,8 +38,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
     setState(() { _loading = true; _error = null; });
-    await Future.delayed(const Duration(milliseconds: 400));
-    final err = AppState.register(
+    final err = await AppState.register(
       username: _usernameCtrl.text,
       handle: _handleCtrl.text,
       email: _emailCtrl.text,

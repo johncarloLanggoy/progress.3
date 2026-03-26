@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "834006094629",
+    "project_id": "blynk-social-app",
+    "storage_bucket": "blynk-social-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:834006094629:android:b6505cee7c6ab0921f80cc",
+        "android_client_info": {
+          "package_name": "com.example.blynk"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDtnnDzsfMLwo1l29r9bekvwk4zsdhwqRM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
